@@ -1,5 +1,5 @@
 "use client";
-
+import Link from "next/link";
 import {
   MessageSquare,
   Library,
@@ -40,15 +40,31 @@ export default function Sidebar() {
       </div>
 
       <nav className="flex flex-col gap-1">
-        {navigation.map((item) => (
-          <button
-            key={item.name}
-            className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-          >
-            <item.icon size={18} />
-            {item.name}
-          </button>
-        ))}
+        {navigation.map((item) => {
+          const Icon = item.icon;
+
+          const href =
+            item.name === "My Papers"
+              ? "/papers"
+              : item.name === "Chat"
+                ? "/chat"
+                : item.name === "Compare Papers"
+                  ? "/compare"
+                  : item.name === "Summaries"
+                    ? "/summaries"
+                    : "/notes";
+
+          return (
+            <Link
+              key={item.name}
+              href={href}
+              className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+            >
+              <Icon size={18} />
+              {item.name}
+            </Link>
+          );
+        })}
       </nav>
 
       <div className="mt-auto border-t border-sidebar-border pt-4">
