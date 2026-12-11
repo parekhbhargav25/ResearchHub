@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, memo } from "react";
 import { Bot, User, Send, Loader2, Sparkles, AlertCircle } from "lucide-react";
+
 import { getConversation, saveConversation, type Message } from "@/lib/db";
 
 import ReactMarkdown from "react-markdown";
@@ -9,12 +10,6 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
-
-// interface Message {
-//   id: string;
-//   role: "user" | "assistant";
-//   content: string;
-// }
 
 interface AIAssistantPanelProps {
   paperId: string;
@@ -37,6 +32,9 @@ const AIAssistantPanel = memo(function AIAssistantPanel({
   const [chatError, setChatError] = useState("");
   const [loadedPaperId, setLoadedPaperId] = useState<string | null>(null);
 
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  // Load conversation history
   useEffect(() => {
     let cancelled = false;
 
@@ -53,6 +51,9 @@ const AIAssistantPanel = memo(function AIAssistantPanel({
         setLoadedPaperId(paperId);
       } catch (error) {
         console.error("Failed to load conversation:", error);
+        if (!cancelled) {
+          setChatError("Unable to load conversation history.");
+        }
       }
     }
 
@@ -63,8 +64,7 @@ const AIAssistantPanel = memo(function AIAssistantPanel({
     };
   }, [paperId]);
 
-  // automatic saving
-
+  // Automatically save conversation
   useEffect(() => {
     if (loadedPaperId !== paperId) return;
 
@@ -83,18 +83,26 @@ const AIAssistantPanel = memo(function AIAssistantPanel({
     persistConversation();
   }, [messages, paperId, loadedPaperId]);
 
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-
+  // Scroll to latest message
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({
       behavior: "smooth",
     });
   }, [messages, sending]);
 
+  // Send message and receive streamed response
   async function sendMessage(question?: string) {
     const message = (question ?? input).trim();
 
-    if (!message || sending || loading || !paperText) return;
+    if (
+      !message ||
+      sending ||
+      loading ||
+      !paperText ||
+      loadedPaperId !== paperId
+    ) {
+      return;
+    }
 
     const userMessage: Message = {
       id: crypto.randomUUID(),
@@ -102,7 +110,16 @@ const AIAssistantPanel = memo(function AIAssistantPanel({
       content: message,
     };
 
-    setMessages((previous) => [...previous, userMessage]);
+    const assistantId = crypto.randomUUID();
+
+    const assistantMessage: Message = {
+      id: assistantId,
+      role: "assistant",
+      content: "",
+    };
+
+    setMessages((previous) => [...previous, userMessage, assistantMessage]);
+
     setInput("");
     setSending(true);
     setChatError("");
@@ -120,20 +137,78 @@ const AIAssistantPanel = memo(function AIAssistantPanel({
         }),
       });
 
-      const data = await response.json();
-
       if (!response.ok) {
-        throw new Error(data.error || "Unable to generate an answer.");
+        const data = await response.json().catch(() => null);
+
+        throw new Error(data?.error || "Unable to generate an answer.");
       }
 
-      const assistantMessage: Message = {
-        id: crypto.randomUUID(),
-        role: "assistant",
-        content: data.answer,
-      };
+      if (!response.body) {
+        throw new Error("Streaming is not supported by this response.");
+      }
 
-      setMessages((previous) => [...previous, assistantMessage]);
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+
+      let completed = false;
+
+      while (true) {
+        const { done, value } = await reader.read();
+
+        if (done) {
+          completed = true;
+          break;
+        }
+
+        const chunk = decoder.decode(value, { stream: true });
+
+        if (chunk) {
+          setMessages((previous) =>
+            previous.map((item) =>
+              item.id === assistantId
+                ? { ...item, content: item.content + chunk }
+                : item,
+            ),
+          );
+        }
+      }
+
+      // Flush any remaining decoded characters.
+      const remaining = decoder.decode();
+
+      if (remaining) {
+        setMessages((previous) =>
+          previous.map((item) =>
+            item.id === assistantId
+              ? { ...item, content: item.content + remaining }
+              : item,
+          ),
+        );
+      }
+
+      if (!completed) {
+        throw new Error("The response ended unexpectedly.");
+      }
+
+      // Check that some answer was received.
+      setMessages((previous) => {
+        const assistant = previous.find((item) => item.id === assistantId);
+
+        if (!assistant?.content.trim()) {
+          setChatError("The AI returned an empty response.");
+        }
+
+        return previous;
+      });
     } catch (error) {
+      console.error("Chat streaming error:", error);
+
+      setMessages((previous) =>
+        previous.filter(
+          (item) => item.id !== assistantId || item.content.trim().length > 0,
+        ),
+      );
+
       setChatError(
         error instanceof Error
           ? error.message
@@ -196,7 +271,9 @@ const AIAssistantPanel = memo(function AIAssistantPanel({
                     key={suggestion}
                     type="button"
                     onClick={() => sendMessage(suggestion)}
-                    disabled={sending || !paperText}
+                    disabled={
+                      sending || !paperText || loadedPaperId !== paperId
+                    }
                     className="rounded-lg border border-border px-3 py-2.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
                   >
                     {suggestion}
@@ -233,7 +310,7 @@ const AIAssistantPanel = memo(function AIAssistantPanel({
             </div>
 
             <div
-              className={`max-w-[85%] rounded-xl px-4 py-3 text-sm leading-6 ${
+              className={`min-w-0 max-w-[85%] rounded-xl px-4 py-3 text-sm ${
                 message.role === "user"
                   ? "bg-primary text-primary-foreground"
                   : "bg-muted/70 text-foreground"
@@ -247,9 +324,14 @@ const AIAssistantPanel = memo(function AIAssistantPanel({
                   >
                     {message.content}
                   </ReactMarkdown>
+
+                  {sending &&
+                    message.id === messages[messages.length - 1]?.id && (
+                      <span className="ml-1 inline-block h-4 w-1 animate-pulse rounded-full bg-primary align-middle" />
+                    )}
                 </div>
               ) : (
-                <p className="whitespace-pre-wrap break-words">
+                <p className="whitespace-pre-wrap break-words leading-6">
                   {message.content}
                 </p>
               )}
@@ -257,7 +339,7 @@ const AIAssistantPanel = memo(function AIAssistantPanel({
           </div>
         ))}
 
-        {sending && (
+        {sending && messages[messages.length - 1]?.role !== "assistant" && (
           <div className="flex gap-3">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
               <Bot size={17} />
@@ -301,7 +383,9 @@ const AIAssistantPanel = memo(function AIAssistantPanel({
             placeholder={
               loading ? "Reading paper..." : "Ask anything about this paper..."
             }
-            disabled={loading || sending || !paperText}
+            disabled={
+              loading || sending || !paperText || loadedPaperId !== paperId
+            }
             rows={2}
             className="w-full resize-none bg-transparent px-2 py-1 text-sm text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-50"
           />
@@ -313,7 +397,13 @@ const AIAssistantPanel = memo(function AIAssistantPanel({
 
             <button
               type="submit"
-              disabled={!input.trim() || sending || loading || !paperText}
+              disabled={
+                !input.trim() ||
+                sending ||
+                loading ||
+                !paperText ||
+                loadedPaperId !== paperId
+              }
               className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
               aria-label="Send message"
             >

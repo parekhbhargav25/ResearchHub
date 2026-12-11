@@ -41,8 +41,9 @@ export async function POST(request: Request) {
 
     const openai = new OpenAI({ apiKey });
 
-    const response = await openai.responses.create({
+    const stream = await openai.responses.create({
       model: "gpt-6.2-astra",
+      stream: true,
       instructions: `
         You are ResearchHub, an AI research assistant.
 
@@ -73,8 +74,32 @@ export async function POST(request: Request) {
       `,
     });
 
-    return NextResponse.json({
-      answer: response.output_text,
+    // Convert OpenAI streaming events into a browser-readable stream.
+    const encoder = new TextEncoder();
+
+    const readable = new ReadableStream({
+      async start(controller) {
+        try {
+          for await (const event of stream) {
+            if (event.type === "response.output_text.delta") {
+              controller.enqueue(encoder.encode(event.delta));
+            }
+          }
+
+          controller.close();
+        } catch (error) {
+          console.error("Streaming error:", error);
+          controller.error(error);
+        }
+      },
+    });
+
+    return new Response(readable, {
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        "X-Accel-Buffering": "no",
+      },
     });
   } catch (error) {
     console.error("Chat API error:", error);
