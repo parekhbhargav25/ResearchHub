@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, memo } from "react";
 import { Bot, User, Send, Loader2, Sparkles, AlertCircle } from "lucide-react";
+import { getConversation, saveConversation, type Message } from "@/lib/db";
 
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -9,13 +10,14 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
 
-interface Message {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-}
+// interface Message {
+//   id: string;
+//   role: "user" | "assistant";
+//   content: string;
+// }
 
 interface AIAssistantPanelProps {
+  paperId: string;
   paperTitle: string;
   paperText: string;
   loading: boolean;
@@ -23,6 +25,7 @@ interface AIAssistantPanelProps {
 }
 
 const AIAssistantPanel = memo(function AIAssistantPanel({
+  paperId,
   paperTitle,
   paperText,
   loading,
@@ -32,6 +35,53 @@ const AIAssistantPanel = memo(function AIAssistantPanel({
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [chatError, setChatError] = useState("");
+  const [loadedPaperId, setLoadedPaperId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadConversation() {
+      setMessages([]);
+      setLoadedPaperId(null);
+
+      try {
+        const conversation = await getConversation(paperId);
+
+        if (cancelled) return;
+
+        setMessages(conversation?.messages ?? []);
+        setLoadedPaperId(paperId);
+      } catch (error) {
+        console.error("Failed to load conversation:", error);
+      }
+    }
+
+    loadConversation();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [paperId]);
+
+  // automatic saving
+
+  useEffect(() => {
+    if (loadedPaperId !== paperId) return;
+
+    async function persistConversation() {
+      try {
+        await saveConversation({
+          paperId,
+          messages,
+          updatedAt: new Date().toISOString(),
+        });
+      } catch (error) {
+        console.error("Failed to save conversation:", error);
+      }
+    }
+
+    persistConversation();
+  }, [messages, paperId, loadedPaperId]);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 

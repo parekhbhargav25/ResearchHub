@@ -6,11 +6,12 @@ import AIAssistantPanel from "./ai-assistant-panel";
 import { extractPdfText } from "@/lib/pdf-extractor";
 
 interface PDFReaderProps {
+  id: string;
   file: Blob;
   title: string;
 }
 
-export default function PDFReader({ file, title }: PDFReaderProps) {
+export default function PDFReader({ id, file, title }: PDFReaderProps) {
   const [extractedText, setExtractedText] = useState("");
   const [extracting, setExtracting] = useState(true);
   const [extractionError, setExtractionError] = useState("");
@@ -53,6 +54,7 @@ export default function PDFReader({ file, title }: PDFReaderProps) {
       <PDFReaderPanel file={file} title={title} />
 
       <AIAssistantPanel
+        paperId={id}
         paperTitle={title}
         paperText={extractedText}
         loading={extracting}

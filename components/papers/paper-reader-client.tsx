@@ -76,7 +76,7 @@ export default function PaperReaderClient({ id }: { id: string }) {
         Test PDF Extraction
       </button>
 
-      <PDFReader file={paper.file} title={paper.title} />
+      <PDFReader id={id} file={paper.file} title={paper.title} />
     </>
   );
 }

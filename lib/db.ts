@@ -9,8 +9,21 @@ export interface Paper {
   file: Blob;
 }
 
+export interface Message {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface Conversation {
+  paperId: string;
+  messages: Message[];
+  updatedAt: string;
+}
+
 const DB_NAME = "researchHub-db";
-const STORE_NAME = "papers";
+const PAPER_STORE = "papers";
+const CONVERSATION_STORE = "conversations";
 
 let dbPromise: Promise<IDBPDatabase> | undefined;
 
@@ -20,11 +33,17 @@ function getDB() {
   }
 
   if (!dbPromise) {
-    dbPromise = openDB(DB_NAME, 1, {
+    dbPromise = openDB(DB_NAME, 2, {
       upgrade(db) {
-        if (!db.objectStoreNames.contains(STORE_NAME)) {
-          db.createObjectStore(STORE_NAME, {
+        if (!db.objectStoreNames.contains(PAPER_STORE)) {
+          db.createObjectStore(PAPER_STORE, {
             keyPath: "id",
+          });
+        }
+
+        if (!db.objectStoreNames.contains(CONVERSATION_STORE)) {
+          db.createObjectStore(CONVERSATION_STORE, {
+            keyPath: "paperId",
           });
         }
       },
@@ -34,17 +53,38 @@ function getDB() {
   return dbPromise;
 }
 
+// Papers
+
 export async function savePaper(paper: Paper) {
   const db = await getDB();
-  await db.put(STORE_NAME, paper);
+  await db.put(PAPER_STORE, paper);
 }
 
 export async function getPapers(): Promise<Paper[]> {
   const db = await getDB();
-  return db.getAll(STORE_NAME);
+  return db.getAll(PAPER_STORE);
 }
 
 export async function deletePaper(id: string) {
   const db = await getDB();
-  await db.delete(STORE_NAME, id);
+  await db.delete(PAPER_STORE, id);
+}
+
+// Conversations
+
+export async function saveConversation(conversation: Conversation) {
+  const db = await getDB();
+  await db.put(CONVERSATION_STORE, conversation);
+}
+
+export async function getConversation(
+  paperId: string,
+): Promise<Conversation | undefined> {
+  const db = await getDB();
+  return db.get(CONVERSATION_STORE, paperId);
+}
+
+export async function deleteConversation(paperId: string) {
+  const db = await getDB();
+  await db.delete(CONVERSATION_STORE, paperId);
 }
