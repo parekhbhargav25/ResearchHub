@@ -5,9 +5,15 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL(
   import.meta.url,
 ).toString();
 
+export interface ExtractedPage {
+  pageNumber: number;
+  text: string;
+}
+
 export interface ExtractedPDF {
   text: string;
   pageCount: number;
+  pages: ExtractedPage[];
 }
 
 export async function extractPdfText(file: Blob): Promise<ExtractedPDF> {
@@ -16,7 +22,7 @@ export async function extractPdfText(file: Blob): Promise<ExtractedPDF> {
   const loadingTask = pdfjs.getDocument({ data });
   const pdf = await loadingTask.promise;
 
-  const pages: string[] = [];
+  const pages: ExtractedPage[] = [];
 
   for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
     const page = await pdf.getPage(pageNumber);
@@ -24,13 +30,21 @@ export async function extractPdfText(file: Blob): Promise<ExtractedPDF> {
 
     const pageText = content.items
       .map((item) => ("str" in item ? item.str : ""))
-      .join(" ");
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim();
 
-    pages.push(pageText);
+    pages.push({
+      pageNumber,
+      text: pageText,
+    });
   }
 
+  const fullText = pages.map((page) => page.text).join("\n\n");
+
   return {
-    text: pages.join("\n\n"),
+    text: fullText,
     pageCount: pdf.numPages,
+    pages,
   };
 }

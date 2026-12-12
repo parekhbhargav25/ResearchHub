@@ -80,12 +80,105 @@ export default function PaperLibrary() {
           file,
         };
 
-        await savePaper(paper);
+        try {
+          // 1. Save the original PDF in IndexedDB.
+          await savePaper(paper);
+
+          // 2. Save paper metadata in Supabase.
+          const metadataResponse = await fetch("/api/papers", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              id: paper.id,
+              title: paper.title,
+              fileName: paper.fileName,
+              uploadedAt: paper.uploadedAt,
+            }),
+          });
+
+          const metadataResult = await metadataResponse.json();
+
+          if (!metadataResponse.ok) {
+            throw new Error(
+              metadataResult.error || "Unable to save paper metadata.",
+            );
+          }
+
+          // 3. Extract text from the PDF.
+          // Dynamic imports avoid loading PDF.js until needed.
+          const { extractPdfText } = await import("@/lib/pdf-extractor");
+          const { chunkPages } = await import("@/lib/text-chunker");
+
+          const extracted = await extractPdfText(file);
+
+          // 4. Split extracted text into smaller chunks.
+          const chunks = chunkPages(extracted.pages);
+
+          // Scanned PDFs may not contain selectable text.
+          // Keep the original PDF, even if it cannot be indexed yet.
+          if (chunks.length === 0) {
+            setError(
+              `${file.name} was uploaded, but no selectable text was found. OCR support will be added later.`,
+            );
+            continue;
+          }
+
+          // 5. Generate embeddings and store chunks in Supabase.
+          const BATCH_SIZE = 50;
+
+          for (let i = 0; i < chunks.length; i += BATCH_SIZE) {
+            const batch = chunks.slice(i, i + BATCH_SIZE);
+
+            const chunksResponse = await fetch(
+              `/api/papers/${paper.id}/chunks`,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ chunks: batch }),
+              },
+            );
+
+            const chunksResult = await chunksResponse.json();
+
+            if (!chunksResponse.ok) {
+              throw new Error(
+                chunksResult.error || "Unable to process paper chunks.",
+              );
+            }
+          }
+
+          console.log(
+            `Successfully processed ${paper.title}: ${chunks.length} chunks.`,
+          );
+        } catch (error) {
+          // Remove the incomplete upload if processing fails.
+          console.error("Paper processing failed:", error);
+
+          await deletePaper(paper.id);
+
+          try {
+            await fetch("/api/papers", {
+              method: "DELETE",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ id: paper.id }),
+            });
+          } catch {
+            console.error("Supabase cleanup failed:", paper.id);
+          }
+
+          throw error;
+        }
       }
 
       await loadPapers();
-    } catch {
-      setError("Something went wrong while uploading your papers.");
+    } catch (error) {
+      console.error("Paper upload failed:", error);
+
+      setError(
+        error instanceof Error
+          ? error.message
+          : "Something went wrong while uploading your papers.",
+      );
     } finally {
       setUploading(false);
 
@@ -103,10 +196,32 @@ export default function PaperLibrary() {
     if (!confirmed) return;
 
     try {
+      // 1. Delete the paper metadata from Supabase.
+      const response = await fetch("/api/papers", {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ id }),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.error || "Unable to delete paper metadata.");
+      }
+
+      // 2. Delete the actual PDF from IndexedDB.
       await deletePaper(id);
+
+      // 3. Refresh the library.
       await loadPapers();
-    } catch {
-      setError("Unable to delete this paper.");
+    } catch (error) {
+      console.error("Paper deletion failed:", error);
+
+      setError(
+        error instanceof Error ? error.message : "Unable to delete this paper.",
+      );
     }
   }
 
