@@ -94,13 +94,7 @@ const AIAssistantPanel = memo(function AIAssistantPanel({
   async function sendMessage(question?: string) {
     const message = (question ?? input).trim();
 
-    if (
-      !message ||
-      sending ||
-      loading ||
-      !paperText ||
-      loadedPaperId !== paperId
-    ) {
+    if (!message || sending || loading || loadedPaperId !== paperId) {
       return;
     }
 
@@ -132,8 +126,8 @@ const AIAssistantPanel = memo(function AIAssistantPanel({
         },
         body: JSON.stringify({
           question: message,
+          paperId,
           paperTitle,
-          paperText,
         }),
       });
 
@@ -271,9 +265,7 @@ const AIAssistantPanel = memo(function AIAssistantPanel({
                     key={suggestion}
                     type="button"
                     onClick={() => sendMessage(suggestion)}
-                    disabled={
-                      sending || !paperText || loadedPaperId !== paperId
-                    }
+                    disabled={sending || loadedPaperId !== paperId}
                     className="rounded-lg border border-border px-3 py-2.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
                   >
                     {suggestion}
@@ -383,9 +375,7 @@ const AIAssistantPanel = memo(function AIAssistantPanel({
             placeholder={
               loading ? "Reading paper..." : "Ask anything about this paper..."
             }
-            disabled={
-              loading || sending || !paperText || loadedPaperId !== paperId
-            }
+            disabled={loading || sending || loadedPaperId !== paperId}
             rows={2}
             className="w-full resize-none bg-transparent px-2 py-1 text-sm text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-50"
           />
@@ -398,11 +388,7 @@ const AIAssistantPanel = memo(function AIAssistantPanel({
             <button
               type="submit"
               disabled={
-                !input.trim() ||
-                sending ||
-                loading ||
-                !paperText ||
-                loadedPaperId !== paperId
+                !input.trim() || sending || loading || loadedPaperId !== paperId
               }
               className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
               aria-label="Send message"
