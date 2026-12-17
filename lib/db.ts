@@ -9,10 +9,19 @@ export interface Paper {
   file: Blob;
 }
 
+export interface Source {
+  id: number;
+  pageNumber: number;
+  chunkIndex: number;
+  content: string;
+  similarity: number;
+}
+
 export interface Message {
   id: string;
   role: "user" | "assistant";
   content: string;
+  sources?: Source[];
 }
 
 export interface Conversation {

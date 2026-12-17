@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import PDFReaderPanel from "./pdf-reader-panel";
 import AIAssistantPanel from "./ai-assistant-panel";
 import { extractPdfText } from "@/lib/pdf-extractor";
@@ -15,6 +15,9 @@ export default function PDFReader({ id, file, title }: PDFReaderProps) {
   const [extractedText, setExtractedText] = useState("");
   const [extracting, setExtracting] = useState(true);
   const [extractionError, setExtractionError] = useState("");
+  const [navigateToPage, setNavigateToPage] = useState<
+    ((pageNumber: number) => void) | null
+  >(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -51,7 +54,13 @@ export default function PDFReader({ id, file, title }: PDFReaderProps) {
 
   return (
     <div className="flex h-[calc(100vh-2rem)] min-h-[600px] flex-col overflow-hidden rounded-xl border border-border bg-background lg:flex-row">
-      <PDFReaderPanel file={file} title={title} />
+      <PDFReaderPanel
+        file={file}
+        title={title}
+        onNavigateToPageReady={(navigateFn) => {
+          setNavigateToPage(() => navigateFn);
+        }}
+      />
 
       <AIAssistantPanel
         paperId={id}
@@ -59,6 +68,7 @@ export default function PDFReader({ id, file, title }: PDFReaderProps) {
         paperText={extractedText}
         loading={extracting}
         error={extractionError}
+        onNavigateToPage={navigateToPage}
       />
     </div>
   );

@@ -3,7 +3,12 @@
 import { useEffect, useRef, useState, memo } from "react";
 import { Bot, User, Send, Loader2, Sparkles, AlertCircle } from "lucide-react";
 
-import { getConversation, saveConversation, type Message } from "@/lib/db";
+import {
+  getConversation,
+  saveConversation,
+  type Message,
+  type Source,
+} from "@/lib/db";
 
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -17,6 +22,7 @@ interface AIAssistantPanelProps {
   paperText: string;
   loading: boolean;
   error: string;
+  onNavigateToPage: ((pageNumber: number) => void) | null;
 }
 
 const AIAssistantPanel = memo(function AIAssistantPanel({
@@ -25,6 +31,7 @@ const AIAssistantPanel = memo(function AIAssistantPanel({
   paperText,
   loading,
   error,
+  onNavigateToPage,
 }: AIAssistantPanelProps) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
@@ -51,6 +58,7 @@ const AIAssistantPanel = memo(function AIAssistantPanel({
         setLoadedPaperId(paperId);
       } catch (error) {
         console.error("Failed to load conversation:", error);
+
         if (!cancelled) {
           setChatError("Unable to load conversation history.");
         }
@@ -64,7 +72,7 @@ const AIAssistantPanel = memo(function AIAssistantPanel({
     };
   }, [paperId]);
 
-  // Automatically save conversation
+  // Automatically save conversation, including source citations
   useEffect(() => {
     if (loadedPaperId !== paperId) return;
 
@@ -90,7 +98,7 @@ const AIAssistantPanel = memo(function AIAssistantPanel({
     });
   }, [messages, sending]);
 
-  // Send message and receive streamed response
+  // Send a question and process the server-sent events
   async function sendMessage(question?: string) {
     const message = (question ?? input).trim();
 
@@ -144,47 +152,97 @@ const AIAssistantPanel = memo(function AIAssistantPanel({
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
 
+      let buffer = "";
       let completed = false;
+      let receivedSources: Source[] = [];
 
-      while (true) {
-        const { done, value } = await reader.read();
+      // Process one complete server-sent event
+      function processEvent(rawEvent: string) {
+        const lines = rawEvent.split(/\r?\n/);
 
-        if (done) {
-          completed = true;
-          break;
+        const eventName = lines
+          .find((line) => line.startsWith("event:"))
+          ?.slice(6)
+          .trim();
+
+        const data = lines
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).trim())
+          .join("\n");
+
+        if (!eventName || !data) return;
+
+        const payload = JSON.parse(data);
+
+        if (eventName === "sources") {
+          receivedSources = payload as Source[];
         }
 
-        const chunk = decoder.decode(value, { stream: true });
+        if (eventName === "delta") {
+          const text = payload as string;
 
-        if (chunk) {
           setMessages((previous) =>
             previous.map((item) =>
               item.id === assistantId
-                ? { ...item, content: item.content + chunk }
+                ? { ...item, content: item.content + text }
+                : item,
+            ),
+          );
+        }
+
+        if (eventName === "error") {
+          throw new Error(
+            payload.message || "An error occurred while generating the answer.",
+          );
+        }
+
+        if (eventName === "done") {
+          completed = true;
+
+          setMessages((previous) =>
+            previous.map((item) =>
+              item.id === assistantId
+                ? { ...item, sources: receivedSources }
                 : item,
             ),
           );
         }
       }
 
-      // Flush any remaining decoded characters.
-      const remaining = decoder.decode();
+      // Read the stream. Network chunks may split an event,
+      // so keep incomplete data in the buffer.
+      function processBuffer() {
+        const events = buffer.split(/\r?\n\r?\n/);
+        buffer = events.pop() ?? "";
 
-      if (remaining) {
-        setMessages((previous) =>
-          previous.map((item) =>
-            item.id === assistantId
-              ? { ...item, content: item.content + remaining }
-              : item,
-          ),
-        );
+        for (const event of events) {
+          if (event.trim()) {
+            processEvent(event);
+          }
+        }
+      }
+
+      while (true) {
+        const { done, value } = await reader.read();
+
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        processBuffer();
+      }
+
+      // Flush the decoder and process any remaining event
+      buffer += decoder.decode();
+
+      if (buffer.trim()) {
+        processEvent(buffer);
       }
 
       if (!completed) {
         throw new Error("The response ended unexpectedly.");
       }
 
-      // Check that some answer was received.
+      // Check that some answer was received
       setMessages((previous) => {
         const assistant = previous.find((item) => item.id === assistantId);
 
@@ -309,19 +367,60 @@ const AIAssistantPanel = memo(function AIAssistantPanel({
               }`}
             >
               {message.role === "assistant" ? (
-                <div className="research-markdown">
-                  <ReactMarkdown
-                    remarkPlugins={[remarkGfm, remarkMath]}
-                    rehypePlugins={[rehypeKatex]}
-                  >
-                    {message.content}
-                  </ReactMarkdown>
+                <>
+                  <div className="research-markdown">
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm, remarkMath]}
+                      rehypePlugins={[rehypeKatex]}
+                    >
+                      {message.content}
+                    </ReactMarkdown>
 
-                  {sending &&
-                    message.id === messages[messages.length - 1]?.id && (
-                      <span className="ml-1 inline-block h-4 w-1 animate-pulse rounded-full bg-primary align-middle" />
-                    )}
-                </div>
+                    {sending &&
+                      message.id === messages[messages.length - 1]?.id && (
+                        <span className="ml-1 inline-block h-4 w-1 animate-pulse rounded-full bg-primary align-middle" />
+                      )}
+                  </div>
+
+                  {/* Retrieved paper sources */}
+                  {message.sources && message.sources.length > 0 && (
+                    <div className="mt-3 border-t border-border pt-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-medium text-muted-foreground">
+                          Sources:
+                        </span>
+
+                        {Array.from(
+                          new Set(
+                            message.sources.map((source) => source.pageNumber),
+                          ),
+                        )
+                          .sort((a, b) => a - b)
+                          .map((pageNumber) => (
+                            <button
+                              key={pageNumber}
+                              type="button"
+                              onClick={() => {
+                                console.log(
+                                  "Source button clicked:",
+                                  pageNumber,
+                                );
+                                console.log(
+                                  "Navigation function:",
+                                  onNavigateToPage,
+                                );
+                                onNavigateToPage?.(pageNumber);
+                              }}
+                              disabled={false}
+                              className="rounded-md border border-border px-3 py-1 text-xs hover:bg-muted"
+                            >
+                              Page {pageNumber}
+                            </button>
+                          ))}
+                      </div>
+                    </div>
+                  )}
+                </>
               ) : (
                 <p className="whitespace-pre-wrap break-words leading-6">
                   {message.content}

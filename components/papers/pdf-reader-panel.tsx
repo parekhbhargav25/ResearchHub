@@ -1,15 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Document, Page, pdfjs } from "react-pdf";
-import {
-  ChevronLeft,
-  ChevronRight,
-  ZoomIn,
-  ZoomOut,
-  Download,
-  Maximize,
-} from "lucide-react";
+import { ZoomIn, ZoomOut, Download, Maximize } from "lucide-react";
 
 import "react-pdf/dist/Page/TextLayer.css";
 import "react-pdf/dist/Page/AnnotationLayer.css";
@@ -22,14 +15,19 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL(
 interface PDFReaderPanelProps {
   file: Blob;
   title: string;
+  onNavigateToPageReady: (navigateToPage: (pageNumber: number) => void) => void;
 }
 
-export default function PDFReaderPanel({ file, title }: PDFReaderPanelProps) {
+export default function PDFReaderPanel({
+  file,
+  title,
+  onNavigateToPageReady,
+}: PDFReaderPanelProps) {
   const [fileUrl, setFileUrl] = useState<string | null>(null);
   const [numPages, setNumPages] = useState(0);
-  const [pageNumber, setPageNumber] = useState(1);
-  const [pageInput, setPageInput] = useState("1");
   const [scale, setScale] = useState(1);
+  const [currentPage, setCurrentPage] = useState(1);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const url = URL.createObjectURL(file);
@@ -40,17 +38,6 @@ export default function PDFReaderPanel({ file, title }: PDFReaderPanelProps) {
 
   function onDocumentLoadSuccess({ numPages }: { numPages: number }) {
     setNumPages(numPages);
-  }
-
-  function goToPage(value: string) {
-    const page = Number(value);
-
-    if (Number.isInteger(page) && page >= 1 && page <= numPages) {
-      setPageNumber(page);
-      setPageInput(String(page));
-    } else {
-      setPageInput(String(pageNumber));
-    }
   }
 
   function toggleFullscreen() {
@@ -65,17 +52,87 @@ export default function PDFReaderPanel({ file, title }: PDFReaderPanelProps) {
     }
   }
 
+  function updateCurrentPage() {
+    const container = scrollContainerRef.current;
+
+    if (!container) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const viewportCenter = containerRect.top + container.clientHeight / 2;
+
+    const pages = container.querySelectorAll<HTMLElement>("[data-page-number]");
+
+    let closestPage = 1;
+    let smallestDistance = Infinity;
+
+    pages.forEach((page) => {
+      const rect = page.getBoundingClientRect();
+      const pageCenter = rect.top + rect.height / 2;
+      const distance = Math.abs(pageCenter - viewportCenter);
+
+      if (distance < smallestDistance) {
+        smallestDistance = distance;
+        closestPage = Number(page.dataset.pageNumber);
+      }
+    });
+
+    setCurrentPage(closestPage);
+  }
+
+  const navigateToPage = useCallback(
+    (pageNumber: number) => {
+      const container = scrollContainerRef.current;
+
+      if (!container || pageNumber < 1 || pageNumber > numPages) {
+        return;
+      }
+
+      const targetPage = container.querySelector<HTMLElement>(
+        `[data-page-number="${pageNumber}"]`,
+      );
+
+      targetPage?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    },
+    [numPages],
+  );
+
+  useEffect(() => {
+    onNavigateToPageReady(navigateToPage);
+  }, [onNavigateToPageReady, navigateToPage]);
+
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+
+    if (!container || numPages === 0) return;
+
+    container.addEventListener("scroll", updateCurrentPage, {
+      passive: true,
+    });
+
+    updateCurrentPage();
+
+    return () => {
+      container.removeEventListener("scroll", updateCurrentPage);
+    };
+  }, [numPages]);
+
   return (
     <section
       id="pdf-reader-panel"
       className="flex min-h-0 min-w-0 flex-[3] flex-col border-b border-border lg:border-b-0 lg:border-r"
     >
+      {/* Toolbar */}
       <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
         <div className="min-w-0">
           <h2 className="truncate text-sm font-semibold text-foreground">
             {title}
           </h2>
-          <p className="text-xs text-muted-foreground">PDF Document</p>
+          <p className="text-xs text-muted-foreground">
+            Page {currentPage} of {numPages || "..."}
+          </p>
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
@@ -123,79 +180,53 @@ export default function PDFReaderPanel({ file, title }: PDFReaderPanelProps) {
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col items-center overflow-auto bg-muted/30 p-4">
+      {/* Continuous PDF scrolling */}
+      <div
+        ref={scrollContainerRef}
+        className="min-h-0 flex-1 overflow-auto bg-muted/30 p-4"
+      >
         {fileUrl && (
           <Document
             file={fileUrl}
             onLoadSuccess={onDocumentLoadSuccess}
             loading={
-              <p className="p-8 text-sm text-muted-foreground">
+              <p className="p-8 text-center text-sm text-muted-foreground">
                 Loading PDF...
               </p>
             }
             error={
-              <p className="p-8 text-sm text-destructive">
+              <p className="p-8 text-center text-sm text-destructive">
                 Failed to load PDF.
               </p>
             }
           >
-            <Page
-              pageNumber={pageNumber}
-              scale={scale}
-              renderTextLayer
-              renderAnnotationLayer
-            />
+            <div className="flex flex-col items-center gap-5">
+              {Array.from(new Array(numPages), (_, index) => (
+                <div
+                  key={`page_${index + 1}`}
+                  data-page-number={index + 1}
+                  className="bg-white shadow-md"
+                >
+                  <Page
+                    pageNumber={index + 1}
+                    scale={scale}
+                    renderTextLayer
+                    renderAnnotationLayer
+                  />
+                </div>
+              ))}
+            </div>
           </Document>
         )}
       </div>
 
-      <div className="flex items-center justify-center gap-3 border-t border-border px-4 py-3">
-        <button
-          type="button"
-          onClick={() => {
-            const next = Math.max(1, pageNumber - 1);
-            setPageNumber(next);
-            setPageInput(String(next));
-          }}
-          disabled={pageNumber <= 1}
-          className="rounded-md p-2 hover:bg-muted disabled:opacity-30"
-          aria-label="Previous page"
-        >
-          <ChevronLeft size={18} />
-        </button>
-
-        <span className="text-xs text-muted-foreground">Page</span>
-
-        <input
-          type="number"
-          min={1}
-          max={numPages}
-          value={pageInput}
-          onChange={(e) => setPageInput(e.target.value)}
-          onBlur={() => goToPage(pageInput)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") goToPage(pageInput);
-          }}
-          className="w-14 rounded-md border border-border bg-background px-2 py-1 text-center text-sm"
-        />
-
+      {/* Page count */}
+      <div className="flex items-center justify-center border-t border-border px-4 py-3">
         <span className="text-xs text-muted-foreground">
-          of {numPages || "..."}
+          {numPages > 0
+            ? `${numPages} pages · Scroll to navigate`
+            : "Loading pages..."}
         </span>
-
-        <button
-          type="button"
-          onClick={() => {
-            const next = Math.min(numPages, pageNumber + 1);
-            setPageNumber(next);
-            setPageInput(String(next));
-          }}
-          disabled={pageNumber >= numPages}
-          className="rounded-md p-2 hover:bg-muted disabled:opacity-30"
-          aria-label="Next page"
-        >
-          <ChevronRight size={18} />
-        </button>
       </div>
     </section>
   );
