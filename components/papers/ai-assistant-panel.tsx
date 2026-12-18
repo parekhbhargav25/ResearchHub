@@ -22,7 +22,7 @@ interface AIAssistantPanelProps {
   paperText: string;
   loading: boolean;
   error: string;
-  onNavigateToPage: ((pageNumber: number) => void) | null;
+  onNavigateToPage: ((pageNumber: number, content: string) => void) | null;
 }
 
 const AIAssistantPanel = memo(function AIAssistantPanel({
@@ -409,10 +409,19 @@ const AIAssistantPanel = memo(function AIAssistantPanel({
                                   "Navigation function:",
                                   onNavigateToPage,
                                 );
-                                onNavigateToPage?.(pageNumber);
+                                const source = message.sources?.find(
+                                  (item) => item.pageNumber === pageNumber,
+                                );
+
+                                if (source) {
+                                  onNavigateToPage?.(
+                                    pageNumber,
+                                    source.content,
+                                  );
+                                }
                               }}
                               disabled={false}
-                              className="rounded-md border border-border px-3 py-1 text-xs hover:bg-muted"
+                              className="rounded-md border border-primary/20 bg-primary/10 px-3 py-1 text-xs font-medium text-primary transition-colors hover:border-primary/40 hover:bg-primary/20"
                             >
                               Page {pageNumber}
                             </button>

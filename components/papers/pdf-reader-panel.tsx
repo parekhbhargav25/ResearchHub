@@ -15,18 +15,102 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL(
 interface PDFReaderPanelProps {
   file: Blob;
   title: string;
-  onNavigateToPageReady: (navigateToPage: (pageNumber: number) => void) => void;
+  onNavigateToSourceReady: (
+    navigateToSource: (pageNumber: number, content: string) => void,
+  ) => void;
+}
+
+function normalizeText(text: string) {
+  return text.toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+function highlightSourceText(
+  pageElement: HTMLElement,
+  sourceText: string,
+): Range | null {
+  const textLayer = pageElement.querySelector<HTMLElement>(".textLayer");
+
+  if (!textLayer) return null;
+
+  const walker = document.createTreeWalker(textLayer, NodeFilter.SHOW_TEXT);
+
+  const textNodes: Text[] = [];
+  let node: Node | null;
+
+  while ((node = walker.nextNode())) {
+    textNodes.push(node as Text);
+  }
+
+  let normalizedText = "";
+  const characterMap: { node: Text; offset: number }[] = [];
+
+  function appendCharacter(character: string, textNode: Text, offset: number) {
+    if (/\s/.test(character)) {
+      if (normalizedText.length > 0 && !normalizedText.endsWith(" ")) {
+        normalizedText += " ";
+        characterMap.push({ node: textNode, offset });
+      }
+      return;
+    }
+
+    normalizedText += character.toLowerCase();
+    characterMap.push({ node: textNode, offset });
+  }
+
+  textNodes.forEach((textNode, index) => {
+    // PDF.js often places separate text items in separate spans.
+    // Add a separator so words don't accidentally run together.
+    if (index > 0) {
+      appendCharacter(" ", textNode, 0);
+    }
+
+    const text = textNode.textContent ?? "";
+
+    for (let i = 0; i < text.length; i++) {
+      appendCharacter(text[i], textNode, i);
+    }
+  });
+
+  const normalizedSource = sourceText.toLowerCase().replace(/\s+/g, " ").trim();
+
+  normalizedText = normalizedText.trim();
+
+  const matchIndex = normalizedText.indexOf(normalizedSource);
+
+  if (matchIndex === -1 || !normalizedSource) {
+    console.warn("Source passage not found.", {
+      sourcePreview: normalizedSource.slice(0, 150),
+      pageTextPreview: normalizedText.slice(0, 150),
+    });
+
+    return null;
+  }
+
+  const start = characterMap[matchIndex];
+  const end = characterMap[matchIndex + normalizedSource.length - 1];
+
+  if (!start || !end) return null;
+
+  const range = document.createRange();
+
+  range.setStart(start.node, start.offset);
+  range.setEnd(end.node, end.offset + 1);
+
+  return range;
 }
 
 export default function PDFReaderPanel({
   file,
   title,
-  onNavigateToPageReady,
+  onNavigateToSourceReady,
 }: PDFReaderPanelProps) {
   const [fileUrl, setFileUrl] = useState<string | null>(null);
   const [numPages, setNumPages] = useState(0);
   const [scale, setScale] = useState(1);
   const [currentPage, setCurrentPage] = useState(1);
+  const highlightTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -79,8 +163,8 @@ export default function PDFReaderPanel({
     setCurrentPage(closestPage);
   }
 
-  const navigateToPage = useCallback(
-    (pageNumber: number) => {
+  const navigateToSource = useCallback(
+    (pageNumber: number, content: string) => {
       const container = scrollContainerRef.current;
 
       if (!container || pageNumber < 1 || pageNumber > numPages) {
@@ -91,17 +175,56 @@ export default function PDFReaderPanel({
         `[data-page-number="${pageNumber}"]`,
       );
 
-      targetPage?.scrollIntoView({
+      if (!targetPage) return;
+
+      // Clear the previous highlight and timer.
+      if (highlightTimeoutRef.current) {
+        clearTimeout(highlightTimeoutRef.current);
+        highlightTimeoutRef.current = null;
+      }
+
+      CSS.highlights?.delete("researchhub-source");
+
+      // Find the retrieved passage on this PDF page.
+      const range = highlightSourceText(targetPage, content);
+
+      if (!range) {
+        console.warn("Could not find the source passage on this page.");
+        targetPage.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+        return;
+      }
+
+      // Apply the new highlight.
+      if ("highlights" in CSS && typeof Highlight !== "undefined") {
+        CSS.highlights.set("researchhub-source", new Highlight(range));
+      }
+      // Remove the highlight after 4 seconds.
+      highlightTimeoutRef.current = setTimeout(() => {
+        CSS.highlights?.delete("researchhub-source");
+        highlightTimeoutRef.current = null;
+      }, 4000);
+
+      // Scroll directly to the highlighted passage.
+      const containerRect = container.getBoundingClientRect();
+      const rangeRect = range.getBoundingClientRect();
+
+      const scrollPosition =
+        container.scrollTop + rangeRect.top - containerRect.top - 80;
+
+      container.scrollTo({
+        top: scrollPosition,
         behavior: "smooth",
-        block: "start",
       });
     },
     [numPages],
   );
 
   useEffect(() => {
-    onNavigateToPageReady(navigateToPage);
-  }, [onNavigateToPageReady, navigateToPage]);
+    onNavigateToSourceReady(navigateToSource);
+  }, [onNavigateToSourceReady, navigateToSource]);
 
   useEffect(() => {
     const container = scrollContainerRef.current;

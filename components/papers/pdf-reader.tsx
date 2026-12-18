@@ -15,8 +15,8 @@ export default function PDFReader({ id, file, title }: PDFReaderProps) {
   const [extractedText, setExtractedText] = useState("");
   const [extracting, setExtracting] = useState(true);
   const [extractionError, setExtractionError] = useState("");
-  const [navigateToPage, setNavigateToPage] = useState<
-    ((pageNumber: number) => void) | null
+  const [navigateToSource, setNavigateToSource] = useState<
+    ((pageNumber: number, content: string) => void) | null
   >(null);
 
   useEffect(() => {
@@ -57,8 +57,8 @@ export default function PDFReader({ id, file, title }: PDFReaderProps) {
       <PDFReaderPanel
         file={file}
         title={title}
-        onNavigateToPageReady={(navigateFn) => {
-          setNavigateToPage(() => navigateFn);
+        onNavigateToSourceReady={(navigateFn) => {
+          setNavigateToSource(() => navigateFn);
         }}
       />
 
@@ -68,7 +68,7 @@ export default function PDFReader({ id, file, title }: PDFReaderProps) {
         paperText={extractedText}
         loading={extracting}
         error={extractionError}
-        onNavigateToPage={navigateToPage}
+        onNavigateToPage={navigateToSource}
       />
     </div>
   );
